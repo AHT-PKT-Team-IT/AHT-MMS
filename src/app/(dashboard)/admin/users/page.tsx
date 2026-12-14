@@ -2,7 +2,7 @@ import { pageUser } from "@/lib/page-auth";
 import { formatDateTime } from "@/lib/dates";
 import { listUsers } from "@/services/admin.service";
 import { Badge, Card, PageHeader } from "@/components/ui";
-import { UserActiveToggle, UserCreateForm } from "@/features/admin/AdminForms";
+import { UserActiveToggle, UserCreateForm, UserEditDialog } from "@/features/admin/AdminForms";
 
 export const metadata = { title: "Người dùng" };
 
@@ -28,7 +28,12 @@ export default async function UsersPage() {
                     <td>{u.technician?.employeeCode ?? "—"}</td>
                     <td>{formatDateTime(u.lastLoginAt)}</td>
                     <td>{u.isActive ? <Badge value="Active" label="Hoạt động" /> : <Badge value="Retired" label="Đã khoá" />}</td>
-                    <td>{u.id !== me.id && <UserActiveToggle id={u.id} isActive={u.isActive} />}</td>
+                    <td>
+                      <div className="flex gap-2 justify-end">
+                        <UserEditDialog user={{ id: u.id, username: u.username, fullName: u.fullName, email: u.email }} />
+                        {u.id !== me.id && <UserActiveToggle id={u.id} isActive={u.isActive} />}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>

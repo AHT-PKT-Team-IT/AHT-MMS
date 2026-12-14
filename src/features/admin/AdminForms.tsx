@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, FieldError, FormAlert, useApiForm } from "@/components/client";
 
 export function UserCreateForm() {
@@ -51,6 +51,71 @@ export function UserActiveToggle({ id, isActive }: { id: number; isActive: boole
     >
       {isActive ? "Khoá" : "Mở khoá"}
     </button>
+  );
+}
+
+type EditableUser = { id: number; username: string; fullName: string; email: string | null };
+
+/** Sửa thông tin + đặt lại mật khẩu cho 1 tài khoản (dùng <dialog> native) */
+export function UserEditDialog({ user }: { user: EditableUser }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [msg, setMsg] = useState<string>();
+  const info = useApiForm({ url: `/api/admin/users/${user.id}`, method: "PUT", onSuccess: () => { setMsg("Đã lưu thông tin."); } });
+  const pwdForm = useRef<HTMLFormElement>(null);
+  const [mismatch, setMismatch] = useState(false);
+  const pwd = useApiForm({ url: `/api/admin/users/${user.id}/password`, onSuccess: () => { setMsg("Đã đặt lại mật khẩu."); pwdForm.current?.reset(); } });
+  const id = (n: string) => `${n}-${user.id}`;
+
+  return (
+    <>
+      <button className="btn-secondary btn-sm" onClick={() => { setMsg(undefined); ref.current?.showModal(); }}>Sửa</button>
+      <dialog ref={ref} className="card w-[480px] max-w-[95vw] p-0 backdrop:bg-black/40" aria-labelledby={id("title")}>
+        <header className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <h2 id={id("title")} className="text-section">Tài khoản: {user.username}</h2>
+          <button className="btn-secondary btn-sm" onClick={() => ref.current?.close()} aria-label="Đóng">✕</button>
+        </header>
+        <div className="p-4 space-y-6">
+          {msg && <p className="helper text-green-700" role="status">{msg}</p>}
+
+          <form onSubmit={info.onSubmit} onChange={info.onChange} className="space-y-3" noValidate>
+            <h3 className="font-medium">Thông tin</h3>
+            <FormAlert error={info.error} />
+            <div><label className="label" htmlFor={id("fullName")}>Họ tên *</label><input id={id("fullName")} name="fullName" className="input" defaultValue={user.fullName} required /><FieldError fields={info.fields} name="fullName" /></div>
+            <div><label className="label" htmlFor={id("email")}>Email</label><input id={id("email")} name="email" type="email" className="input" defaultValue={user.email ?? ""} /><FieldError fields={info.fields} name="email" /></div>
+            <button className="btn-primary" disabled={info.pending}>{info.pending ? "Đang lưu…" : "Lưu thông tin"}</button>
+          </form>
+
+          <form
+            ref={pwdForm}
+            onSubmit={(e) => {
+              const fd = new FormData(e.currentTarget);
+              const bad = fd.get("password") !== fd.get("confirmPassword");
+              setMismatch(bad);
+              if (bad) { e.preventDefault(); return; }
+              pwd.onSubmit(e);
+            }}
+            onChange={() => { pwd.onChange(); setMismatch(false); }}
+            className="space-y-3 border-t border-slate-200 pt-4"
+            noValidate
+          >
+            <h3 className="font-medium">Đặt lại mật khẩu</h3>
+            <FormAlert error={pwd.error} />
+            <div>
+              <label className="label" htmlFor={id("password")}>Mật khẩu mới *</label>
+              <input id={id("password")} name="password" type="password" className="input" autoComplete="new-password" required />
+              <p className="helper mt-1">Tối thiểu 12 ký tự, có chữ hoa, chữ thường và chữ số.</p>
+              <FieldError fields={pwd.fields} name="password" />
+            </div>
+            <div>
+              <label className="label" htmlFor={id("confirmPassword")}>Xác nhận mật khẩu mới *</label>
+              <input id={id("confirmPassword")} name="confirmPassword" type="password" className="input" autoComplete="new-password" required aria-invalid={mismatch || undefined} />
+              <FieldError fields={mismatch ? { confirmPassword: ["Mật khẩu xác nhận không khớp"] } : pwd.fields} name="confirmPassword" />
+            </div>
+            <button className="btn-primary" disabled={pwd.pending}>{pwd.pending ? "Đang đặt lại…" : "Đặt lại mật khẩu"}</button>
+          </form>
+        </div>
+      </dialog>
+    </>
   );
 }
 

@@ -131,21 +131,30 @@ export const incidentUpdateSchema = z.discriminatedUnion("action", [
 ]);
 
 // ---------- Admin ----------
-export const userCreateSchema = z.object({
-  username: z.string().trim().min(3).max(50).regex(/^[a-zA-Z0-9._-]+$/),
+const passwordSchema = z
+  .string()
+  .min(12, "Mật khẩu tối thiểu 12 ký tự")
+  .max(200)
+  .regex(/[A-Z]/, "Cần ít nhất 1 chữ hoa")
+  .regex(/[a-z]/, "Cần ít nhất 1 chữ thường")
+  .regex(/[0-9]/, "Cần ít nhất 1 chữ số");
+
+export const userUpdateSchema = z.object({
   fullName: z.string().trim().min(1).max(150),
   email: z.string().trim().email().optional().nullable().or(z.literal("")).transform((v) => v || null),
+});
+
+export const userCreateSchema = userUpdateSchema.extend({
+  username: z.string().trim().min(3).max(50).regex(/^[a-zA-Z0-9._-]+$/),
   role: z.enum(["Administrator", "Manager", "Technician", "Reporter"]),
-  password: z
-    .string()
-    .min(12, "Mật khẩu tối thiểu 12 ký tự")
-    .max(200)
-    .regex(/[A-Z]/, "Cần ít nhất 1 chữ hoa")
-    .regex(/[a-z]/, "Cần ít nhất 1 chữ thường")
-    .regex(/[0-9]/, "Cần ít nhất 1 chữ số"),
+  password: passwordSchema,
   employeeCode: optStr(50),
   department: optStr(100),
 });
+
+export const passwordResetSchema = z
+  .object({ password: passwordSchema, confirmPassword: z.string().max(200).optional() })
+  .refine((v) => v.password === v.confirmPassword, { message: "Mật khẩu xác nhận không khớp", path: ["confirmPassword"] });
 
 export const catalogSchema = z.object({
   name: z.string().trim().min(1).max(150),

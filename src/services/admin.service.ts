@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/api";
 import type { SessionUser } from "@/lib/auth";
-import type { userCreateSchema } from "@/validations";
+import type { userCreateSchema, userUpdateSchema } from "@/validations";
 import { writeAudit } from "./audit.service";
 
 // Không bao giờ trả passwordHash ra ngoài (mục 5.2)
@@ -44,6 +44,24 @@ export async function setUserActive(id: number, isActive: boolean, actor: Sessio
   const user = await prisma.user.update({ where: { id }, data: { isActive }, select: userSelect });
   await writeAudit({ userId: actor.id, action: isActive ? "ACTIVATE" : "DEACTIVATE", entityName: "User", entityId: id, ipAddress: ip });
   return user;
+}
+
+export async function updateUser(id: number, input: z.infer<typeof userUpdateSchema>, actor: SessionUser, ip?: string) {
+  return prisma.$transaction(async (tx) => {
+    const before = await tx.user.findUnique({ where: { id }, select: userSelect });
+    if (!before) throw new AppError(404, "Không tìm thấy tài khoản.");
+    const user = await tx.user.update({ where: { id }, data: { fullName: input.fullName, email: input.email }, select: userSelect });
+    await writeAudit({ userId: actor.id, action: "UPDATE", entityName: "User", entityId: id, before, after: user, ipAddress: ip }, tx);
+    return user;
+  });
+}
+
+export async function resetUserPassword(id: number, password: string, actor: SessionUser, ip?: string) {
+  const exists = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+  if (!exists) throw new AppError(404, "Không tìm thấy tài khoản.");
+  await prisma.user.update({ where: { id }, data: { passwordHash: await bcrypt.hash(password, 12) } });
+  // Không ghi mật khẩu/hash vào audit
+  await writeAudit({ userId: actor.id, action: "RESET_PASSWORD", entityName: "User", entityId: id, ipAddress: ip });
 }
 
 export async function listTechnicians() {
