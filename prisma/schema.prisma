@@ -1,0 +1,421 @@
+// Maintenance Management System (MMS) – PostgreSQL schema
+// Theo mục 7 của Project Plan v2.0 (Full Cloud trên Vercel)
+// Quy ước: bảng/cột snake_case trong DB; model/field camelCase trong TypeScript.
+// Thời gian lưu UTC (timestamptz); ngày nghiệp vụ dùng kiểu DATE.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ---------- Enums ----------
+
+enum RoleName {
+  Administrator
+  Manager
+  Technician
+  Reporter
+}
+
+enum EquipmentStatus {
+  Operational
+  UnderMaintenance
+  OutOfService
+  Retired
+}
+
+enum FrequencyType {
+  Day
+  Week
+  Month
+  Quarter
+  Year
+  Custom
+}
+
+/// Cách tính ngày bảo trì kế tiếp (mục 4.4)
+enum ScheduleMode {
+  FromCompletion // Mặc định: tính từ ngày hoàn thành được xác nhận
+  Fixed          // Lịch cố định theo ngày dự kiến
+}
+
+enum PlanStatus {
+  Active
+  Paused
+  Retired
+}
+
+enum Priority {
+  Low
+  Medium
+  High
+  Critical
+}
+
+enum WorkOrderType {
+  Preventive
+  Corrective
+  Inspection
+  Other
+}
+
+enum WorkOrderStatus {
+  Pending
+  Assigned
+  InProgress
+  OnHold
+  Completed
+  Cancelled
+}
+
+enum IncidentStatus {
+  Open
+  Assigned
+  InProgress
+  Resolved
+  Closed
+}
+
+enum NotificationType {
+  Upcoming
+  Approaching
+  DueToday
+  Overdue
+  Assignment
+  IncidentCritical
+  System
+}
+
+enum AttachmentEntity {
+  Equipment
+  WorkOrder
+  Incident
+  MaintenanceLog
+}
+
+// ---------- Tài khoản & phân quyền ----------
+
+model Role {
+  id    Int      @id @default(autoincrement()) @map("role_id")
+  name  RoleName @unique @map("role_name")
+  users User[]
+
+  @@map("roles")
+}
+
+model User {
+  id           Int       @id @default(autoincrement()) @map("user_id")
+  username     String    @unique @db.VarChar(50)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  fullName     String    @map("full_name") @db.VarChar(150)
+  email        String?   @db.VarChar(150)
+  roleId       Int       @map("role_id")
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  role                Role             @relation(fields: [roleId], references: [id])
+  technician          Technician?
+  notifications       Notification[]
+  reportedIncidents   Incident[]       @relation("IncidentReporter")
+  createdWorkOrders   WorkOrder[]      @relation("WorkOrderCreator")
+  verifiedWorkOrders  WorkOrder[]      @relation("WorkOrderVerifier")
+  ownedPlans          MaintenancePlan[] @relation("PlanOwner")
+  auditLogs           AuditLog[]
+  attachments         Attachment[]
+
+  @@index([roleId])
+  @@map("users")
+}
+
+model Technician {
+  id           Int     @id @default(autoincrement()) @map("technician_id")
+  userId       Int     @unique @map("user_id")
+  employeeCode String  @unique @map("employee_code") @db.VarChar(50)
+  department   String? @db.VarChar(100)
+  specialty    String? @db.VarChar(150)
+  isAvailable  Boolean @default(true) @map("is_available")
+
+  user       User             @relation(fields: [userId], references: [id])
+  workOrders WorkOrder[]
+  logs       MaintenanceLog[]
+
+  @@map("technicians")
+}
+
+// ---------- Danh mục ----------
+
+model Category {
+  id        Int         @id @default(autoincrement()) @map("category_id")
+  name      String      @unique @map("category_name") @db.VarChar(100)
+  isActive  Boolean     @default(true) @map("is_active")
+  equipment Equipment[]
+
+  @@map("categories")
+}
+
+model Location {
+  id          Int         @id @default(autoincrement()) @map("location_id")
+  name        String      @map("location_name") @db.VarChar(150)
+  description String?     @db.VarChar(500)
+  isActive    Boolean     @default(true) @map("is_active")
+  equipment   Equipment[]
+
+  @@unique([name])
+  @@map("locations")
+}
+
+// ---------- Thiết bị ----------
+
+model Equipment {
+  id             Int             @id @default(autoincrement()) @map("equipment_id")
+  code           String          @unique @map("equipment_code") @db.VarChar(50)
+  name           String          @map("equipment_name") @db.VarChar(150)
+  categoryId     Int             @map("category_id")
+  locationId     Int             @map("location_id")
+  manufacturer   String?         @db.VarChar(100)
+  model          String?         @db.VarChar(100)
+  serialNumber   String?         @map("serial_number") @db.VarChar(100)
+  ipAddress      String?         @map("ip_address") @db.VarChar(45)
+  macAddress     String?         @map("mac_address") @db.VarChar(17)
+  purchaseDate   DateTime?       @map("purchase_date") @db.Date
+  warrantyExpiry DateTime?       @map("warranty_expiry") @db.Date
+  status         EquipmentStatus @default(Operational)
+  notes          String?
+  retiredAt      DateTime?       @map("retired_at") @db.Timestamptz
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  createdBy      Int?            @map("created_by")
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  updatedBy      Int?            @map("updated_by")
+
+  category   Category          @relation(fields: [categoryId], references: [id])
+  location   Location          @relation(fields: [locationId], references: [id])
+  plans      MaintenancePlan[]
+  workOrders WorkOrder[]
+  incidents  Incident[]
+
+  @@index([status])
+  @@index([categoryId])
+  @@index([locationId])
+  @@map("equipment")
+}
+
+// ---------- Kế hoạch bảo trì ----------
+
+model MaintenancePlan {
+  id                  Int           @id @default(autoincrement()) @map("plan_id")
+  equipmentId         Int           @map("equipment_id")
+  name                String        @map("plan_name") @db.VarChar(150)
+  description         String?
+  frequencyType       FrequencyType @map("frequency_type")
+  /// Số đơn vị chu kỳ; với Custom = số ngày
+  frequencyValue      Int           @map("frequency_value")
+  scheduleMode        ScheduleMode  @default(FromCompletion) @map("schedule_mode")
+  startDate           DateTime      @map("start_date") @db.Date
+  lastMaintenanceDate DateTime?     @map("last_maintenance_date") @db.Date
+  nextDueDate         DateTime      @map("next_due_date") @db.Date
+  status              PlanStatus    @default(Active)
+  ownerId             Int?          @map("owner_id")
+  checklist           Json?
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  createdBy           Int?          @map("created_by")
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  updatedBy           Int?          @map("updated_by")
+
+  equipment  Equipment   @relation(fields: [equipmentId], references: [id])
+  owner      User?       @relation("PlanOwner", fields: [ownerId], references: [id])
+  workOrders WorkOrder[]
+
+  @@index([nextDueDate, status])
+  @@index([equipmentId])
+  @@map("maintenance_plans")
+}
+
+// ---------- Work Order ----------
+
+model WorkOrder {
+  id              Int             @id @default(autoincrement()) @map("work_order_id")
+  code            String          @unique @map("work_order_code") @db.VarChar(30)
+  equipmentId     Int             @map("equipment_id")
+  planId          Int?            @map("plan_id")
+  /// Kỳ bảo trì mà phiếu này phục vụ (dùng để chống tạo trùng phiếu cho cùng kỳ)
+  planCycleDate   DateTime?       @map("plan_cycle_date") @db.Date
+  technicianId    Int?            @map("technician_id")
+  title           String          @db.VarChar(150)
+  description     String?
+  type            WorkOrderType   @map("work_order_type")
+  priority        Priority        @default(Medium)
+  status          WorkOrderStatus @default(Pending)
+  scheduledDate   DateTime?       @map("scheduled_date") @db.Date
+  dueDate         DateTime?       @map("due_date") @db.Date
+  startedAt       DateTime?       @map("started_at") @db.Timestamptz
+  completedAt     DateTime?       @map("completed_at") @db.Timestamptz
+  result          String?
+  cancelReason    String?         @map("cancel_reason")
+  holdReason      String?         @map("hold_reason")
+  laborCost       Decimal?        @map("labor_cost") @db.Decimal(15, 2)
+  materialCost    Decimal?        @map("material_cost") @db.Decimal(15, 2)
+  verifiedAt      DateTime?       @map("verified_at") @db.Timestamptz
+  verifiedById    Int?            @map("verified_by")
+  createdById     Int             @map("created_by")
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+
+  equipment  Equipment        @relation(fields: [equipmentId], references: [id])
+  plan       MaintenancePlan? @relation(fields: [planId], references: [id])
+  technician Technician?      @relation(fields: [technicianId], references: [id])
+  createdBy  User             @relation("WorkOrderCreator", fields: [createdById], references: [id])
+  verifiedBy User?            @relation("WorkOrderVerifier", fields: [verifiedById], references: [id])
+  logs       MaintenanceLog[]
+  incidents  Incident[]
+
+  @@unique([planId, planCycleDate])
+  @@index([status, dueDate])
+  @@index([technicianId])
+  @@index([equipmentId])
+  @@map("work_orders")
+}
+
+// ---------- Sự cố ----------
+
+model Incident {
+  id          Int            @id @default(autoincrement()) @map("incident_id")
+  code        String         @unique @map("incident_code") @db.VarChar(30)
+  equipmentId Int            @map("equipment_id")
+  reportedById Int           @map("reported_by")
+  title       String         @db.VarChar(150)
+  description String
+  priority    Priority       @default(Medium)
+  status      IncidentStatus @default(Open)
+  occurredAt  DateTime       @default(now()) @map("occurred_at") @db.Timestamptz
+  workOrderId Int?           @map("work_order_id")
+  resolution  String?
+  resolvedAt  DateTime?      @map("resolved_at") @db.Timestamptz
+  closedAt    DateTime?      @map("closed_at") @db.Timestamptz
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+
+  equipment  Equipment  @relation(fields: [equipmentId], references: [id])
+  reportedBy User       @relation("IncidentReporter", fields: [reportedById], references: [id])
+  workOrder  WorkOrder? @relation(fields: [workOrderId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([equipmentId])
+  @@map("incidents")
+}
+
+// ---------- Nhật ký thực hiện / lịch sử ----------
+
+model MaintenanceLog {
+  id                Int       @id @default(autoincrement()) @map("log_id")
+  workOrderId       Int       @map("work_order_id")
+  technicianId      Int       @map("technician_id")
+  action            String    @map("action_description")
+  result            String?
+  cause             String?
+  correctiveAction  String?   @map("corrective_action")
+  materialsUsed     String?   @map("materials_used")
+  checklist         Json?
+  startedAt         DateTime? @map("started_at") @db.Timestamptz
+  endedAt           DateTime? @map("ended_at") @db.Timestamptz
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  workOrder  WorkOrder  @relation(fields: [workOrderId], references: [id])
+  technician Technician @relation(fields: [technicianId], references: [id])
+
+  @@index([workOrderId])
+  @@index([technicianId, createdAt])
+  @@map("maintenance_logs")
+}
+
+// ---------- Thông báo ----------
+
+model Notification {
+  id          Int              @id @default(autoincrement()) @map("notification_id")
+  userId      Int              @map("user_id")
+  type        NotificationType
+  title       String           @db.VarChar(200)
+  message     String?
+  referenceType String?        @map("reference_type") @db.VarChar(30)
+  referenceId Int?             @map("reference_id")
+  dueDate     DateTime?        @map("due_date") @db.Date
+  /// Khóa chống trùng: plan:{id}:cycle:{yyyy-mm-dd}:{type}:user:{id}
+  dedupeKey   String           @unique @map("dedupe_key") @db.VarChar(200)
+  isRead      Boolean          @default(false) @map("is_read")
+  readAt      DateTime?        @map("read_at") @db.Timestamptz
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+// ---------- Tệp đính kèm (polymorphic) ----------
+
+model Attachment {
+  id               Int              @id @default(autoincrement()) @map("attachment_id")
+  entityType       AttachmentEntity @map("entity_type")
+  entityId         Int              @map("entity_id")
+  storedFileName   String           @map("stored_file_name") @db.VarChar(500)
+  originalFileName String           @map("original_file_name") @db.VarChar(255)
+  url              String           @db.VarChar(1000)
+  contentType      String           @map("content_type") @db.VarChar(100)
+  sizeBytes        Int              @map("size_bytes")
+  uploadedById     Int              @map("uploaded_by")
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  uploadedBy User @relation(fields: [uploadedById], references: [id])
+
+  @@index([entityType, entityId])
+  @@map("attachments")
+}
+
+// ---------- Audit ----------
+
+model AuditLog {
+  id         Int      @id @default(autoincrement()) @map("audit_log_id")
+  userId     Int?     @map("user_id")
+  action     String   @db.VarChar(50)
+  entityName String   @map("entity_name") @db.VarChar(50)
+  entityId   String   @map("entity_id") @db.VarChar(50)
+  before     Json?
+  after      Json?
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([entityName, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ---------- Cấu hình & giám sát tác vụ nền ----------
+
+model SystemSetting {
+  key       String   @id @db.VarChar(100)
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("system_settings")
+}
+
+model CronRun {
+  id         Int       @id @default(autoincrement()) @map("cron_run_id")
+  job        String    @db.VarChar(50)
+  startedAt  DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz
+  success    Boolean   @default(false)
+  summary    Json?
+  error      String?
+
+  @@index([job, startedAt])
+  @@map("cron_runs")
+}
